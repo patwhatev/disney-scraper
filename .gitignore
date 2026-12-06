@@ -1,0 +1,11 @@
+# scraped / sorted images
+screenshots/
+keepers/
+tossers/
+
+# scraper state
+*.pkl
+
+# python / os
+__pycache__/
+.DS_Store
