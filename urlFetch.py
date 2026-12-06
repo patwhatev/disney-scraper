@@ -25,64 +25,127 @@ options = Options()
 # options.add_argument('-headless')
 driver = Firefox()
 wait = WebDriverWait(driver, timeout=10)
-driver.get('https://www.intanibase.com/iad_screenshots/index.aspx')
+driver.get('https://www.intanibase.com/iad_screenshots/index')
 
-short_id_url = "https://www.intanibase.com/iad_entries/screenshots?shortID="
+short_id_url = "https://www.intanibase.com/iad_entries/entry?shortId="
 masthead_element = 'div[class="masthead_inner"]'
 img_element = 'img[class="screenshot_thumb"]'
 masthead_span_id_bad = 'span[id="ctl00_iadb_v2_cph_masthead_create_header_LBL_Title"]'
 masthead_span_id_good = 'span[id="ctl00_ctl00_iadb_v2_cph_masthead_ctl00_LBL_Header"]'
 
 
-# Trying the dummy way first, just iterate through shortID numbers up to like 10000 -> if there are no screenshots try the next URL 
+# Iterate through shortID numbers from 0 to 10000
 try:
-    element = WebDriverWait(driver, 10).until(
-        EC.presence_of_element_located((By.CLASS_NAME, 'fc-button-label'))
-    )
-    element.click()
+    # Ensure screenshots directory exists
+    screenshots_dir = 'screenshots'
+    if not os.path.exists(screenshots_dir):
+        os.makedirs(screenshots_dir)
+        print(f'Created {screenshots_dir} directory')
 
+    # Load processed IDs from pickle file, or start with empty set if file doesn't exist
+    processed_ids_file = 'processed_ids.pkl'
+    if os.path.exists(processed_ids_file):
+        with open(processed_ids_file, 'rb') as f:
+            processed_ids = pickle.load(f)
+        print(f'Loaded {len(processed_ids)} previously processed IDs')
+    else:
+        processed_ids = set()
+        print('Starting with no previously processed IDs')
 
-    # look at the last number stored in some list stored locally 
-    last_known_id = 10000
-    while last_known_id < 20000:
-        print(f'Currently navigating to ID #: {last_known_id}')
-        r = driver.get(f'{short_id_url}{last_known_id}')        
-        # print(r)
-        WebDriverWait(driver, 20).until(EC.visibility_of_element_located((By.CSS_SELECTOR, masthead_element)))
-        # Click out of any ads ("#mys-content #dismiss-button") (or maybe you can just click the body ? not sure with selenium)
-        html = driver.page_source
-        soup = BeautifulSoup(html, features="html.parser")
-        # soup = BeautifulSoup(r.text, "html.parser")
-        good_title = soup.select_one(masthead_span_id_good)
+    # Iterate through shortIDs from 0 to 10000
+    max_id = 40000
+    for current_id in range(20000, max_id):
+        if current_id in processed_ids:
+            print(f'Skipping already processed ID: {current_id}')
+            continue
 
-        if good_title != None:
-            title_str = good_title.text.strip()
-            cleaned_title = re.sub(r'[^a-zA-Z0-9\s]', '', title_str)
-            print(f'the title is: {cleaned_title}')
-        else: 
-            print(f'detected title mismatch, got: {good_title}')
-        
-        # find screenshots and write them to directory
-        for link in soup.select(img_element):
-            # check to see if the cartoon was made before 1988
-            release_year = soup.select_one(f'span[id*="Release"]').text
-            cleaned_release_year = release_year[-4:]
-            release_year_int = int(cleaned_release_year)
+        print(f'Currently navigating to ID #: {current_id}')
 
-            if release_year_int < 1989:
-                # new way
-                lnk = link["src"]
-                img_data = requests.get(lnk).content
-                cleaned_file_name = re.sub(r'[^a-zA-Z0-9\s]', '', f'{last_known_id}-{lnk}')
-                new_file_path = os.path.join("screenshots", cleaned_file_name + '.jpg')
-                with open(new_file_path, 'wb') as handler:
-                    handler.write(img_data)
-            
-            # old way
-            # lnk = link["src"]
-            # with open(f'screenshots/{last_known_id}-{lnk}'," w") as f:
-            #     f.write(requests.get(lnk).content)
-        last_known_id +=1
+        try:
+            r = driver.get(f'{short_id_url}{current_id}')
+            WebDriverWait(driver, 20).until(EC.visibility_of_element_located((By.CSS_SELECTOR, masthead_element)))
+            # Click out of any ads ("#mys-content #dismiss-button") (or maybe you can just click the body ? not sure with selenium)
+            html = driver.page_source
+            soup = BeautifulSoup(html, features="html.parser")
+            # soup = BeautifulSoup(r.text, "html.parser")
+            good_title = soup.select_one(masthead_span_id_good)
+            print(f'found good_title: {good_title}')
+
+            if good_title != None:
+                title_str = good_title.text.strip()
+                cleaned_title = re.sub(r'[^a-zA-Z0-9\s]', '', title_str)
+                print(f'the title is: {cleaned_title}')
+            else:
+                print(f'detected title mismatch, got: {good_title}')
+
+            # click on screenshot link if exists (selector: #ctl00_ctl00_iadb_v2_cph_masthead_hpl_screenshots)
+            screenshot_link_selector = '#ctl00_ctl00_iadb_v2_cph_masthead_hpl_screenshots'
+            try:
+                screenshot_link = driver.find_element(By.CSS_SELECTOR, screenshot_link_selector)
+                print(f'Found screenshot link, clicking it...')
+                screenshot_link.click()
+                # Wait for the screenshots page to load
+                WebDriverWait(driver, 20).until(EC.visibility_of_element_located((By.CSS_SELECTOR, masthead_element)))
+                # Refresh the page source after navigation
+                html = driver.page_source
+                soup = BeautifulSoup(html, features="html.parser")
+            except:
+                print(f'No screenshot link found for ID {current_id}, skipping...')
+                continue
+
+            # find screenshots and write them to directory
+            screenshots = soup.select(img_element)
+            print(f'Found {len(screenshots)} screenshot images')
+
+            for idx, link in enumerate(screenshots):
+                try:
+                    # check to see if the cartoon was made before 1988
+                    release_year_elem = soup.select_one(f'span[id*="Release"]')
+                    if not release_year_elem:
+                        print(f'No release year found, skipping year check')
+                        process_image = True
+                    else:
+                        release_year = release_year_elem.text
+                        cleaned_release_year = release_year[-4:]
+                        release_year_int = int(cleaned_release_year)
+                        process_image = release_year_int < 1989
+                        print(f'Release year: {release_year_int}, will process: {process_image}')
+
+                    if process_image:
+                        lnk = link["src"]
+
+                        # Handle relative URLs - convert to absolute
+                        if lnk.startswith('//'):
+                            lnk = 'https:' + lnk
+                        elif lnk.startswith('/'):
+                            lnk = 'https://www.intanibase.com' + lnk
+                        elif not lnk.startswith('http'):
+                            lnk = 'https://www.intanibase.com/' + lnk
+
+                        print(f'Downloading image {idx + 1}: {lnk}')
+                        img_data = requests.get(lnk).content
+
+                        # Create a unique filename
+                        cleaned_file_name = re.sub(r'[^a-zA-Z0-9]', '_', f'{current_id}_{idx}')
+                        new_file_path = os.path.join(screenshots_dir, cleaned_file_name + '.jpg')
+
+                        with open(new_file_path, 'wb') as handler:
+                            handler.write(img_data)
+                        print(f'Saved to: {new_file_path}')
+
+                except Exception as img_error:
+                    print(f'Error downloading image {idx}: {str(img_error)}')
+                    continue
+
+            # Add the successfully processed ID to the set and save
+            processed_ids.add(current_id)
+            with open(processed_ids_file, 'wb') as f:
+                pickle.dump(processed_ids, f)
+            print(f'Successfully processed ID: {current_id}')
+
+        except Exception as e:
+            print(f'Error processing ID {current_id}: {str(e)}')
+            print(f'Skipping ID {current_id} and moving to next...')
 
     # starting there, go to that shortID url
     # wait
